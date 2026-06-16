@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Evil Twin Shield — Presentation</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root {
+    --bg:       #0D111C;
+    --panel:    #141A2A;
+    --card:     #1C233A;
+    --border:   #2D3755;
+    --red:      #EF4444;
+    --amber:    #F59E0B;
+    --green:    #34D399;
+    --indigo:   #6366F1;
+    --teal:     #14B8A6;
+    --purple:   #8B5CF6;
+    --text:     #E2E8F0;
+    --subtext:  #94A3B8;
+    --grad:     linear-gradient(135deg, #6366F1, #14B8A6);
+    --grad-red: linear-gradient(135deg, #EF4444, #F59E0B);
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+    background:var(--bg); color:var(--text);
+    font-family:'Inter',sans-serif; overflow:hidden;
+}
+.slide-deck { position:relative; width:100vw; height:100vh; overflow:hidden; }
+@media (min-width:769px){
+    .slide-deck{ max-width:calc(100vh*16/9); max-height:calc(100vw*9/16); margin:auto; position:absolute; inset:0; }
+}
+.slide {
+    position:absolute; width:100%; height:100%;
+    display:flex; flex-direction:column; justify-content:center; align-items:center;
+    text-align:center; padding:56px 64px;
+    opacity:0; visibility:hidden; transition:opacity .4s;
+    background:var(--bg); overflow:hidden;
+}
+.slide.active{ opacity:1; visibility:visible; }
+.slide-content{
+    width:100%; max-width:1180px; max-height:100%; overflow:hidden;
+    display:flex; flex-direction:column; justify-content:center; align-items:center; gap:18px;
+}
+h1,h2,h3{ font-family:'Space Grotesk',sans-serif; }
+.slide-title{
+    font-size:clamp(36px,6vw,76px);
+    background:var(--grad); -webkit-background-clip:text; background-clip:text;
+    -webkit-text-fill-color:transparent; line-height:1.08;
+}
+.slide-h2{ font-size:clamp(26px,3.6vw,44px); line-height:1.15; }
+.slide-h2 .accent{ background:var(--grad); -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; }
+.slide-h2 .danger{ background:var(--grad-red); -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; }
+.kicker{
+    font-size:13px; font-weight:600; letter-spacing:.22em; text-transform:uppercase;
+    color:var(--subtext);
+}
+.kicker.red{ color:var(--red); } .kicker.green{ color:var(--green); }
+.kicker.indigo{ color:var(--indigo); } .kicker.amber{ color:var(--amber); }
+.sub{ font-size:clamp(14px,1.6vw,19px); color:var(--subtext); max-width:860px; line-height:1.55; }
+.mono{ font-family:'JetBrains Mono',monospace; }
+
+.grid{ display:grid; gap:16px; width:100%; }
+.g2{ grid-template-columns:repeat(2,1fr); }
+.g3{ grid-template-columns:repeat(3,1fr); }
+.g4{ grid-template-columns:repeat(4,1fr); }
+.g5{ grid-template-columns:repeat(5,1fr); }
+
+.card{
+    background:var(--card); border:1px solid var(--border); border-radius:14px;
+    padding:20px 18px; text-align:left;
+}
+.card h3{ font-size:clamp(14px,1.5vw,18px); margin-bottom:8px; }
+.card p{ font-size:clamp(12px,1.25vw,14.5px); color:var(--subtext); line-height:1.5; }
+.card .num{
+    font-family:'Space Grotesk',sans-serif; font-size:13px; font-weight:700;
+    color:var(--bg); width:24px; height:24px; border-radius:50%;
+    display:inline-flex; align-items:center; justify-content:center; margin-bottom:10px;
+}
+.stat{
+    font-family:'Space Grotesk',sans-serif; font-size:clamp(30px,4vw,52px); font-weight:700; line-height:1;
+}
+.statlabel{ font-size:clamp(11px,1.2vw,14px); color:var(--subtext); margin-top:6px; line-height:1.4; }
+
+.pill{
+    display:inline-block; padding:5px 14px; border-radius:999px; font-size:12.5px; font-weight:600;
+    border:1.3px solid; margin:0 4px;
+}
+.pill.real{ color:var(--green); border-color:var(--green); background:rgba(52,211,153,.10); }
+.pill.evil{ color:var(--red); border-color:var(--red); background:rgba(239,68,68,.10); }
+.pill.roam{ color:var(--teal); border-color:var(--teal); background:rgba(20,184,166,.10); }
+.pill.unv{ color:var(--subtext); border-color:var(--subtext); background:rgba(148,163,184,.08); }
+
+.flow{ display:flex; align-items:stretch; gap:10px; width:100%; }
+.flow .step{
+    flex:1; background:var(--card); border:1px solid var(--border); border-radius:12px;
+    padding:16px 12px; position:relative;
+}
+.flow .step h3{ font-size:clamp(12px,1.3vw,15px); margin-bottom:6px; }
+.flow .step p{ font-size:clamp(10.5px,1.1vw,12.5px); color:var(--subtext); line-height:1.45; }
+.flow .arrow{ align-self:center; color:var(--border); font-size:20px; }
+
+.chart-box{ width:100%; background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:18px; }
+table.eval{ width:100%; border-collapse:collapse; font-size:clamp(11px,1.2vw,14px); text-align:left; }
+table.eval th{ color:var(--subtext); font-weight:600; padding:9px 12px; border-bottom:1px solid var(--border); font-size:12px; letter-spacing:.06em; text-transform:uppercase; }
+table.eval td{ padding:9px 12px; border-bottom:1px solid rgba(45,55,85,.5); color:var(--text); }
+table.eval td.ok{ color:var(--green); font-weight:600; white-space:nowrap; }
+
+.tag{ font-size:11.5px; font-weight:600; padding:3px 10px; border-radius:6px; }
+.tag.core{ background:rgba(99,102,241,.15); color:#A5B4FC; }
+.tag.ui{ background:rgba(20,184,166,.15); color:#5EEAD4; }
+.tag.data{ background:rgba(139,92,246,.15); color:#C4B5FD; }
+
+.shield{ font-size:clamp(48px,7vw,84px); }
+.footer-note{ position:absolute; bottom:22px; right:30px; font-size:11px; color:var(--border); letter-spacing:.08em; }
+
+.progress-bar{ position:fixed; top:0; left:0; height:3px; background:var(--grad); transition:width .3s; z-index:1000; }
+.nav-controls{
+    position:fixed; bottom:26px; left:50%; transform:translateX(-50%);
+    display:flex; align-items:center; gap:18px; z-index:1000;
+}
+.nav-btn{
+    background:rgba(255,255,255,.07); border:1px solid var(--border); color:#fff;
+    width:38px; height:38px; border-radius:50%; cursor:pointer; font-size:16px;
+}
+.nav-btn:hover{ background:rgba(255,255,255,.16); }
+.slide-counter{ color:var(--subtext); font-size:13px; }
+
+@media (max-width:768px){
+    .slide{ padding:30px 22px; }
+    .g3,.g4,.g5{ grid-template-columns:repeat(2,1fr); }
+    .flow{ flex-direction:column; }
+    .flow .arrow{ transform:rotate(90deg); }
+}
+</style>
+</head>
+<body>
+<div class="progress-bar" id="progressBar"></div>
+<div class="slide-deck">
+
+<!-- ───────── SLIDE 1 · TITLE ───────── -->
+<div class="slide active">
+  <div class="slide-content">
+    <div class="shield">🛡️</div>
+    <h1 class="slide-title">Evil Twin Shield</h1>
+    <p class="sub" style="font-size:clamp(16px,2vw,24px); color:var(--text); font-weight:500;">
+        Spatio-Temporal Access-Point Attestation<br>&amp; Automated Firewall Containment of Evil Twin Wi-Fi Attacks
+    </p>
+    <p class="sub">A client-side framework that binds each access point to <em>three</em> hard-to-forge planes —
+       identity, location, and path — then quarantines your traffic and steers you back to the real network. Automatically.</p>
+    <div style="margin-top:8px;">
+        <span class="pill real">✓ Real One</span>
+        <span class="pill roam">⇄ Roaming</span>
+        <span class="pill evil">⚠ Evil Twin</span>
+        <span class="pill unv">? Unverified</span>
+    </div>
+  </div>
+  <div class="footer-note">EVIL TWIN SHIELD · 2026</div>
+</div>
+
+<!-- ───────── SLIDE 2 · THE THREAT ───────── -->
+<div class="slide">
+  <div class="slide-content">
+    <p class="kicker red">01 · The Threat</p>
+    <h2 class="slide-h2">One SSID. Two routers.<br><span class="danger">Your device can't tell them apart.</span></h2>
+    <p class="sub">An <strong>evil twin</strong> is a rogue access point broadcasting the same network name (SSID) as a network
+       you trust. Your OS reconnects to saved networks <em>by name alone</em> — so the attacker only needs a stronger signal.</p>
+    <div class="grid g3" style="margin-top:8px;">
+        <div class="card" style="text-align:center;">
+            <div class="stat" style="color:var(--red);">$0</div>
+            <div class="statlabel">Attack cost — any laptop or phone hotspot can clone an SSID in minutes</div>
+        </div>
+        <div class="card" style="text-align:center;">
+            <div class="stat" style="color:var(--amber);">100%</div>
+            <div class="statlabel">Of victim traffic flows through the attacker once associated — credentials, sessions, DNS</div>
+        </div>
+        <div class="card" style="text-align:center;">
+            <div class="stat" style="color:var(--indigo);">0 clicks</div>
+            <div class="statlabel">Needed from the victim — auto-reconnect joins the rogue AP silently</div>
+        </div>
+    </div>
+  </div>
+</div>
+
+<!-- ───────── SLIDE 3 · ATTACK ANATOMY ───────── -->
+<div class="slide">
+  <div class="slide-content">
+    <p class="kicker red">02 · Attack Anatomy</p>
+    <h2 class="slide-h2">Five stages from scan to <span class="danger">man-in-the-middle</span></h2>
+    <div class="flow" style="margin-top:10px;">
+        <div class="step"><div class="num" style="background:var(--red); color:#fff; width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;margin-bottom:8px;">1</div>
+            <h3>Reconnaissance</h3><p>Attacker captures SSID, BSSID, channel, encryption of the target network</p></div>
+        <div class="arrow">→</div>
+        <div class="step"><div class="num" style="background:var(--red); color:#fff; width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;margin-bottom:8px;">2</div>
+            <h3>Rogue AP</h3><p>Clone AP stood up with the same SSID and similar security config</p></div>
+        <div class="arrow">→</div>
+        <div class="step"><div class="num" style="background:var(--red); color:#fff; width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;margin-bottom:8px;">3</div>
+            <h3>Deauth Burst</h3><p>Forged deauthentication frames kick victims off the legitimate AP</p></div>
+        <div class="arrow">→</div>
+        <div class="step"><div class="num" style="background:var(--red); color:#fff; width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;margin-bottom:8px;">4</div>
+            <h3>Auto-Join</h3><p>Devices reconnect to the strongest transmitter of the saved SSID — the twin</p></div>
+        <div class="arrow">→</div>
+        <div class="step" style="border-color:var(--red);"><div class="num" style="background:var(--red); color:#fff; width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;margin-bottom:8px;">5</div>
+            <h3>Interception</h3><p>MITM: credential capture, DNS redirection, TLS stripping, content injection</p></div>
+    </div>
+    <p class="sub" style="margin-top:6px;">The whole chain runs without the victim noticing anything except a brief Wi-Fi blip.</p>
+  </div>
+</div>
+
+<!-- ───────── SLIDE 4 · THE GAP ───────── -->
+<div class="slide">
+  <div class="slide-content">
+    <p class="kicker amber">03 · The Gap in Prior Work</p>
+    <h2 class="slide-h2">Each defense uses <span class="danger">one factor</span> — at a steep cost</h2>
+    <div class="grid g2" style="margin-top:6px;">
+        <div class="card">
+            <h3 style="color:var(--amber);">Context / location — Gonzales 2010</h3>
+            <p>Bind trust to the AP neighborhood (location). But needs an 802.1X public-key
+               protocol change + a crowd-sourcing server.</p>
+        </div>
+        <div class="card">
+            <h3 style="color:var(--amber);">Inter-packet timing — Yang 2012</h3>
+            <p>Detect the twin's extra wireless hop from packet timing. But needs a cooperating
+               remote server + per-network training data.</p>
+        </div>
+        <div class="card">
+            <h3 style="color:var(--amber);">Gateway independence — Nakhila 2018</h3>
+            <p>Catch same-gateway <em>and</em> different-uplink twins via virtual clients.
+               But needs monitor-mode + LORCON packet injection.</p>
+        </div>
+        <div class="card">
+            <h3 style="color:var(--amber);">RTT while walking — Kitisriworapan 2020</h3>
+            <p>Classify rogue APs from RTT + MCS, k-means, F=0.9. But needs the user to
+               physically walk + access to MCS data.</p>
+        </div>
+    </div>
+    <div class="card" style="width:100%; border-color:var(--indigo); text-align:center;">
+        <p style="font-size:clamp(13px,1.6vw,18px); color:var(--text);">
+            <strong style="color:#A5B4FC;">The gap:</strong> no one <strong>fuses</strong> the spatial + path factors on
+            <strong>stock-OS primitives</strong> — and none of them <strong>act</strong> on the verdict. That's STAPA.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ───────── SLIDE 5 · ARCHITECTURE ───────── -->
+<div class="slide">
+  <div class="slide-content">
+    <p class="kicker indigo">04 · System Architecture</p>
+    <h2 class="slide-h2">Three layers, <span class="accent">two always-on monitors</span></h2>
+    <div class="grid g3" style="margin-top:8px;">
+        <div class="card">
+            <span class="tag data">DATA LAYER</span>
+            <h3 style="margin-top:10px;">Models &amp; Fingerprints</h3>
+            <p><span class="mono">Network</span> observations + persistent <span class="mono">TrustedProfile</span> store —
+               SSID, BSSID, auth, cipher, radio, channel — saved per-user, no elevation needed.</p>
+        </div>
+        <div class="card">
+            <span class="tag core">CORE LAYER</span>
+            <h3 style="margin-top:10px;">Detection &amp; Control</h3>
+            <p>Wi-Fi service · detection engine · vendor (OUI) database · DNS/HTTPS validator ·
+               connection monitor · <strong>firewall manager</strong>. All off the UI thread, firewall ops serialized.</p>
+        </div>
+        <div class="card">
+            <span class="tag ui">PRESENTATION LAYER</span>
+            <h3 style="margin-top:10px;">Live Dashboard</h3>
+            <p>Risk-classified AP table, color-coded security log, tray notifications and audible siren —
+               protection keeps running minimized in the background.</p>
+        </div>
+    </div>
+    <div class="grid g2" style="max-width:760px;">
+        <div class="card" style="text-align:center;"><div class="stat" style="color:var(--teal);">4 s</div>
+            <div class="statlabel">Status poller — re-verifies the <em>active connection</em> every cycle</div></div>
+        <div class="card" style="text-align:center;"><div class="stat" style="color:var(--indigo);">30 s</div>
+            <div class="statlabel">Environment scan — re-assesses <em>every visible AP</em> in range</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ───────── SLIDE 6 · DETECTION ───────── -->
+<div class="slide">
+  <div class="slide-content">
+    <p class="kicker indigo">05 · STAPA — The Novel Approach</p>
+    <h2 class="slide-h2">Bind the AP to <span class="accent">three planes a twin can't all fake</span></h2>
+    <p class="sub"><strong>Spatio-Temporal Access-Point Attestation:</strong> an attacker can clone the SSID, the BSSID,
+       even the gateway MAC — but cannot <em>simultaneously</em> be at the victim's location <em>and</em> on its upstream path.</p>
+    <div class="grid g3" style="margin-top:4px;">
+        <div class="card" style="border-color:var(--indigo);">
+            <span class="tag core">PLANE 1 · IDENTITY</span>
+            <h3 style="margin-top:10px;">Who the hardware claims to be</h3>
+            <p>BSSID + vendor OUI + security suite. Cheap to clone — so it's necessary, not sufficient.</p>
+        </div>
+        <div class="card" style="border-color:var(--teal);">
+            <span class="tag ui">PLANE 2 · SPATIAL</span>
+            <h3 style="margin-top:10px;">Where it physically is</h3>
+            <p>Jaccard similarity of the co-visible <strong>neighbor-AP set</strong> vs enrollment.
+               Catches an <strong>exact-BSSID clone</strong> at a different location — the case identity misses.
+               <span style="color:var(--subtext);">(Gonzales' context-leash, server-free.)</span></p>
+        </div>
+        <div class="card" style="border-color:var(--purple);">
+            <span class="tag data">PLANE 3 · PATH</span>
+            <h3 style="margin-top:10px;">How it reaches the Internet</h3>
+            <p>Gateway <strong>MAC</strong> (different-uplink twin) + gateway <strong>RTT baseline</strong> (same-gateway relay adds latency).
+               <span style="color:var(--subtext);">(Nakhila + Yang, via ARP &amp; ICMP only.)</span></p>
+        </div>
+    </div>
+    <div class="card" style="width:100%; text-align:center; border-color:var(--green);">
+        <p style="font-size:clamp(13px,1.5vw,17px);"><strong style="color:#5EEAD4;">The novelty:</strong>
+        prior work needed a server, monitor mode, or walking for <em>one</em> plane. STAPA fuses <strong>all three</strong>
+        from the ordinary Wi-Fi scan, ARP, and ICMP — then <strong>acts</strong> on the verdict.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ───────── SLIDE 5b · RISK MODEL ───────── -->
+<div class="slide">
+  <div class="slide-content">
+    <p class="kicker indigo">06 · STAPA — Scoring &amp; Verdict</p>
+    <h2 class="slide-h2">Weighted fusion, <span class="accent">enterprise-aware</span></h2>
+    <div class="grid g2" style="align-items:stretch;">
+        <div class="chart-box">
+            <p style="font-size:13px; color:var(--subtext); margin-bottom:10px; text-align:left;">RISK WEIGHT PER ANOMALY · HIGH ≥ 50 · MEDIUM ≥ 20</p>
+            <div style="height:clamp(200px,34vh,300px);"><canvas id="riskChart"></canvas></div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:12px;">
+            <div class="card">
+                <h3>Four-badge verdict</h3>
+                <p style="margin-bottom:7px;">BSSID + location + path match → <span class="pill real">Real One</span></p>
+                <p style="margin-bottom:7px;">Same vendor, security intact (campus ESS) → <span class="pill roam">Roaming</span></p>
+                <p style="margin-bottom:7px;">Foreign hardware, downgrade, or location mismatch → <span class="pill evil">Evil Twin</span></p>
+                <p>No fingerprint yet → <span class="pill unv">Unverified</span></p>
+            </div>
+            <div class="card">
+                <h3>Why these weights</h3>
+                <p>The factors a twin <em>can't</em> dodge dominate: foreign hardware (40) + credential
+                   downgrade (30) clear HIGH together. Location mismatch (25) catches the BSSID clone.
+                   Campus roam stays LOW (10).</p>
+            </div>
+        </div>
+    </div>
+  </div>
+</div>
+
+<!-- ───────── SLIDE 7 · CONTAINMENT ───────── -->
+<div class="slide">
+  <div class="slide-content">
+    <p class="kicker green">07 · Containment — Acting on the Verdict</p>
+    <h2 class="slide-h2">Confirmed evil twin? <span class="accent">Quarantine first, ask later.</span></h2>
+    <p class="sub">Two named <strong>block-all firewall rules</strong> (inbound + outbound) are injected into the Windows
+       Filtering Platform the instant a rogue association is confirmed. Block rules override allow rules — traffic stops cold.</p>
+    <div class="grid g3" style="margin-top:6px;">
+        <div class="card">
+            <h3 style="color:var(--green);">↩ Reversible</h3>
+            <p>Global firewall policy is never touched. Deleting two named rules restores the host's
+               <em>exact</em> prior security posture — no weakened state left behind.</p>
+        </div>
+        <div class="card">
+            <h3 style="color:var(--green);">⚡ Crash-safe</h3>
+            <p>If the app dies while quarantined, the rules are clearly named and auto-removed
+               at next startup. No mystery-bricked networking.</p>
+        </div>
+        <div class="card">
+            <h3 style="color:var(--green);">🔒 Threat-latched</h3>
+            <p>The quarantine cannot be lifted while still associated with the rogue AP — only a verified
+               <em>Real One</em> connection or an explicit disconnect releases it.</p>
+        </div>
+    </div>
+    <div class="card" style="width:100%; text-align:center; border-color:var(--teal);">
+        <p style="font-size:clamp(13px,1.5vw,17px);"><strong style="color:#5EEAD4;">Connect-to-Real:</strong>
+        the framework then retries association up to 5×, disconnecting from every unknown BSSID,
+        until the endpoint lands on the fingerprinted access point — defeating the twin's stronger signal.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ───────── SLIDE 8 · DEFENSE IN DEPTH ───────── -->
+<div class="slide">
+  <div class="slide-content">
+    <p class="kicker green">08 · Defense in Depth</p>
+    <h2 class="slide-h2">Protection across the <span class="accent">whole connection lifecycle</span></h2>
+    <div class="grid g2" style="margin-top:6px;">
+        <div class="card">
+            <h3>Before — hardening &amp; deauth detection</h3>
+            <p>Saved profiles switched to manual mode (no reconnect reflex). ≥3 Wi-Fi drops in 90 s
+               → deauthentication-flood alarm: reconnect only via <em>Connect to Real</em>.</p>
+        </div>
+        <div class="card">
+            <h3>At connect — instant verification</h3>
+            <p>Every association — even ones made outside the app — gets an immediate DNS + HTTPS check.
+               Untrusted BSSID → background <em>Trust / Untrust</em> toast; Trust only succeeds after
+               vendor + DNS verification.</p>
+        </div>
+        <div class="card">
+            <h3>During — hijack &amp; gateway monitoring</h3>
+            <p>Active BSSID re-read every 15 s; silent migration → quarantine + disconnect.
+               Gateway MAC re-resolved via ARP and compared to the pinned value — exposes
+               BSSID-spoofed twins and ARP spoofing.</p>
+        </div>
+        <div class="card">
+            <h3>Response — badge-aware containment</h3>
+            <p>MITM evidence on a <em>fingerprinted</em> network → automatic firewall quarantine.
+               On unverified networks (possible captive portal) → loud warning, no lockout.
+               VPN recommended on every connect.</p>
+        </div>
+    </div>
+    <p class="sub">Layered alerts throughout: tray notifications, action toasts, color-coded log, threat tray icon, audible siren.</p>
+  </div>
+</div>
+
+<!-- ───────── SLIDE 9 · EVALUATION ───────── -->
+<div class="slide">
+  <div class="slide-content">
+    <p class="kicker indigo">09 · Functional Evaluation</p>
+    <h2 class="slide-h2">Live evil twin scenarios: <span class="accent">contained in seconds</span></h2>
+    <div class="grid g2" style="align-items:stretch;">
+        <div class="chart-box">
+            <p style="font-size:13px; color:var(--subtext); margin-bottom:10px; text-align:left;">WORST-CASE TRAFFIC-EXPOSURE WINDOW (SECONDS)</p>
+            <div style="height:clamp(190px,32vh,280px);"><canvas id="evalChart"></canvas></div>
+        </div>
+        <div class="chart-box" style="overflow:auto;">
+            <table class="eval">
+                <tr><th>Scenario</th><th>Result</th></tr>
+                <tr><td><strong style="color:#5EEAD4;">Exact-BSSID clone, different location</strong></td><td class="ok">✓ Spatial flags</td></tr>
+                <tr><td>Same-gateway relay (longer path)</td><td class="ok">✓ RTT flags</td></tr>
+                <tr><td>Different-uplink twin (4G)</td><td class="ok">✓ GW-MAC flags</td></tr>
+                <tr><td>OS auto-joins twin (stronger signal)</td><td class="ok">✓ ≤ 4 s detect</td></tr>
+                <tr><td>Mid-session BSSID hijack</td><td class="ok">✓ ≤ 15 s detect</td></tr>
+                <tr><td>DNS redirection by rogue gateway</td><td class="ok">✓ Flagged</td></tr>
+                <tr><td>Trust attempted on a live twin</td><td class="ok">✓ Refused</td></tr>
+                <tr><td>Campus roam to unenrolled Cisco AP</td><td class="ok">✓ Auto-enrolled</td></tr>
+                <tr><td>Rogue AP inside campus ESS</td><td class="ok">✓ HIGH ≥ 70</td></tr>
+                <tr><td>Deauth flood (≥3 drops/90s)</td><td class="ok">✓ Alarmed</td></tr>
+                <tr><td>Crash while quarantined</td><td class="ok">✓ Self-heals</td></tr>
+            </table>
+        </div>
+    </div>
+    <p class="sub">False positives (router replacement, channel changes) surface as MEDIUM warnings, not containment —
+       one-click re-enrollment resolves them.</p>
+  </div>
+</div>
+
+<!-- ───────── SLIDE 10 · CONCLUSION ───────── -->
+<div class="slide">
+  <div class="slide-content">
+    <p class="kicker green">10 · Conclusion</p>
+    <h2 class="slide-h2">From <span class="danger">detection</span> to <span class="accent">protection</span></h2>
+    <div class="grid g3" style="margin-top:6px;">
+        <div class="card" style="text-align:center;">
+            <div class="stat" style="color:var(--green);">≤ 4 s</div>
+            <div class="statlabel">rogue association detected — exposure bounded, not unbounded</div>
+        </div>
+        <div class="card" style="text-align:center;">
+            <div class="stat" style="color:var(--indigo);">0</div>
+            <div class="statlabel">extra hardware, drivers, or infrastructure cooperation required</div>
+        </div>
+        <div class="card" style="text-align:center;">
+            <div class="stat" style="color:var(--teal);">100%</div>
+            <div class="statlabel">reversible containment — host security posture restored exactly</div>
+        </div>
+    </div>
+    <div class="card" style="width:100%; text-align:center; border-color:var(--teal);">
+        <p style="font-size:clamp(13px,1.5vw,17px);"><strong style="color:#5EEAD4;">STAPA in one line:</strong>
+        fuse identity + location + path on stock-OS primitives, so a twin must defeat all three at once — then act on it.</p>
+    </div>
+    <div class="card" style="width:100%; text-align:left;">
+        <h3 style="color:#A5B4FC; margin-bottom:8px;">Future work</h3>
+        <p>· Clock-skew / frame-timing as a 4th plane
+           &nbsp;· Linux port (<span class="mono">nmcli</span> / <span class="mono">nftables</span>)
+           &nbsp;· 802.11w protected management frames
+           &nbsp;· ML-learned weighting of the three planes</p>
+    </div>
+    <p class="sub" style="font-weight:600; color:var(--text);">Evil Twin Shield — three-plane attestation &amp; automated containment on commodity endpoints. Thank you.</p>
+  </div>
+  <div class="footer-note">EVIL TWIN SHIELD · 2026</div>
+</div>
+
+</div><!-- /.slide-deck -->
+
+<div class="nav-controls">
+    <button class="nav-btn" onclick="prevSlide()">←</button>
+    <span class="slide-counter"><span id="current">1</span> / <span id="total">11</span></span>
+    <button class="nav-btn" onclick="nextSlide()">→</button>
+</div>
+
+<script>
+let current = 1;
+const total = document.querySelectorAll('.slide').length;
+document.getElementById('total').textContent = total;
+
+function showSlide(n){
+    if(n<1)n=1; if(n>total)n=total;
+    current=n;
+    document.querySelectorAll('.slide').forEach((s,i)=>s.classList.toggle('active',i===n-1));
+    document.getElementById('current').textContent=n;
+    document.getElementById('progressBar').style.width=(n/total*100)+'%';
+}
+function nextSlide(){showSlide(current+1);}
+function prevSlide(){showSlide(current-1);}
+document.addEventListener('keydown',e=>{
+    if(e.key==='ArrowRight'||e.key===' '){e.preventDefault();nextSlide();}
+    if(e.key==='ArrowLeft'){e.preventDefault();prevSlide();}
+});
+document.addEventListener('click',e=>{ if(!e.target.closest('.nav-controls')) nextSlide(); });
+showSlide(1);
+
+// Risk weight chart
+new Chart(document.getElementById('riskChart'),{
+    type:'bar',
+    data:{
+        labels:['Vendor-mismatched BSSID','Auth downgrade','RF location mismatch','ESS roam candidate','Signal anomaly','Channel change','Cipher change','Open / vendor / radio'],
+        datasets:[{
+            data:[40,30,25,10,10,10,10,5],
+            backgroundColor:['#EF4444','#F59E0B','#14B8A6','#8B5CF6','#6366F1','#6366F1','#6366F1','#94A3B8'],
+            borderRadius:6
+        }]
+    },
+    options:{
+        indexAxis:'y', responsive:true, maintainAspectRatio:false,
+        plugins:{legend:{display:false}},
+        scales:{
+            x:{grid:{color:'rgba(255,255,255,0.05)'},ticks:{color:'#94A3B8'},max:45},
+            y:{grid:{display:false},ticks:{color:'#E2E8F0',font:{size:12}}}
+        }
+    }
+});
+
+// Exposure window chart
+new Chart(document.getElementById('evalChart'),{
+    type:'bar',
+    data:{
+        labels:['Alert-only tools','Manual user response','Evil Twin Shield'],
+        datasets:[{
+            data:[300,60,4],
+            backgroundColor:['#EF4444','#F59E0B','#34D399'],
+            borderRadius:6
+        }]
+    },
+    options:{
+        responsive:true, maintainAspectRatio:false,
+        plugins:{
+            legend:{display:false},
+            tooltip:{callbacks:{label:c=>c.parsed.y>=300?'Unbounded (minutes+)':c.parsed.y+' s'}}
+        },
+        scales:{
+            x:{grid:{display:false},ticks:{color:'#E2E8F0',font:{size:12}}},
+            y:{type:'logarithmic',grid:{color:'rgba(255,255,255,0.05)'},ticks:{color:'#94A3B8',callback:v=>[1,10,100,300].includes(v)?(v===300?'300+':v+'s'):null}}
+        }
+    }
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,783 @@
+\documentclass[12pt]{article}
+\usepackage{geometry}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{hyperref}
+
+\geometry{margin=1in}
+
+\title{Evil Twin Shield: Spatio-Temporal Access-Point Attestation and
+Automated Firewall Containment of Evil Twin Wi-Fi Attacks on User
+Endpoints}
+\author{}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+% ---------------- ABSTRACT ----------------
+\begin{abstract}
+Evil twin attacks, in which an adversary broadcasts a rogue access point
+that clones the SSID of a legitimate Wi-Fi network, remain one of the most
+effective and lowest-cost attacks against users of public wireless
+networks. Prior user-side defenses each exploit a single discriminating
+factor --- location context, inter-packet timing, or upstream-gateway
+behavior --- but realize it only with infrastructure changes, dedicated
+monitor-mode hardware, a cooperating remote server, or active user effort,
+and they stop at \emph{detection} without protecting the victim. This
+paper introduces \emph{Spatio-Temporal Access-Point Attestation} (STAPA),
+a multi-factor trust model that binds a legitimate access point not only to
+its hardware identity (BSSID and vendor OUI) but to two physically grounded,
+independently hard-to-forge factors captured passively at enrollment and
+re-verified on every association: (i) an \emph{RF spatial fingerprint} ---
+the set of co-visible neighbor access points, scored by Jaccard similarity
+--- and (ii) an \emph{upstream-path attestation} combining the default
+gateway's MAC address with its median round-trip-time baseline. The central
+observation is that an attacker can clone an SSID, a BSSID, and even a
+gateway MAC, but cannot \emph{simultaneously} reproduce the victim
+location's RF neighborhood and the legitimate network's upstream path
+latency, because the attacker is physically and topologically elsewhere.
+Crucially, STAPA is realized entirely from primitives a stock operating
+system already exposes --- the ordinary Wi-Fi scan, ARP, and ICMP to the
+gateway --- needing no monitor mode, no remote server, no training data,
+and no user effort. We embody STAPA in \emph{Evil Twin Shield}, a
+production-quality Windows application that couples the attestation score to
+an \emph{automated containment} response: the moment the endpoint is found
+on a rogue access point, the system quarantines all traffic by injecting
+block rules into the host firewall, disconnects, and steers the user back
+to the verified access point. Functional evaluation against live evil twin
+scenarios --- including a twin that clones the exact BSSID --- shows
+detection within one monitoring cycle (under five seconds) followed by
+automatic containment, while remaining false-positive-safe on enterprise
+campus networks where hundreds of access points share one SSID.
+\end{abstract}
+
+% ---------------- INTRODUCTION ----------------
+\section{Introduction}
+
+With the rapid growth of wireless communication, public Wi-Fi networks
+have become an essential part of daily life. Users routinely connect to
+Wi-Fi in universities, restaurants, airports, and shopping malls. While
+these networks provide convenience, they also introduce significant
+security risks. One of the most critical wireless threats is the
+\textit{evil twin attack}.
+
+An evil twin attack occurs when an attacker creates a fake wireless access
+point that imitates a legitimate Wi-Fi network by using the same SSID
+(network name) and similar configuration. Because operating systems
+automatically reconnect to previously saved networks based primarily on
+the SSID, devices may unknowingly associate with the malicious access
+point. Once a victim is connected, the attacker sits in the middle of all
+traffic and can intercept credentials, redirect DNS requests, strip or
+spoof TLS sessions, and inject malicious content.
+
+Commodity operating systems prioritize connection convenience over
+authenticity verification: a saved network is rejoined whenever any access
+point advertises the matching SSID, with no verification of the access
+point's hardware identity. Existing academic and commercial solutions
+mainly focus on enterprise-level wireless intrusion prevention systems
+(WIPS), require dedicated monitoring hardware, or only \emph{alert} the
+user without taking protective action --- leaving a window in which traffic
+continues to flow through the attacker.
+
+This work makes the following contributions:
+
+\begin{enumerate}
+    \item \textbf{Spatio-Temporal Access-Point Attestation (STAPA)}, a
+    multi-factor trust model that fuses hardware identity (BSSID, vendor
+    OUI) with two physically grounded factors --- an RF spatial fingerprint
+    (co-visible neighbor set, scored by Jaccard similarity) and an
+    upstream-path attestation (gateway MAC plus a median RTT baseline).
+    Whereas prior user-side work realizes each factor in isolation and only
+    with infrastructure changes, monitor-mode hardware, a remote server, or
+    user effort, STAPA fuses the spatial and path factors using only stock
+    operating-system primitives (the ordinary Wi-Fi scan, ARP, and ICMP),
+    defeating twins that survive any single check --- including exact-BSSID
+    clones, which the spatial factor exposes because the attacker is at a
+    different location.
+    \item An \textbf{enterprise-aware risk model} that distinguishes a
+    legitimate extended-service-set (ESS) roam --- ubiquitous on campus
+    networks where one SSID is broadcast by hundreds of access points ---
+    from a genuine twin, so that the attestation does not raise false alarms
+    in the very environments where evil twins are most common.
+    \item An \textbf{automated containment mechanism} that couples the
+    attestation verdict to action, responding to a confirmed rogue
+    association within seconds by (a) quarantining the endpoint with
+    block-all rules injected into the host firewall, (b) force-disconnecting
+    from the rogue AP, and (c) automatically retrying association until the
+    endpoint lands on the verified access point. Containment uses named
+    firewall rules rather than global policy changes, so the host's security
+    posture is restored exactly and a crash cannot leave it weakened. No
+    prior user-side evil twin detector acts on its verdict.
+    \item A \textbf{complete, production-quality implementation} for Windows
+    endpoints --- background monitoring, system-tray operation, audible
+    alarms, DNS and HTTPS validation, deauthentication-flood detection, and
+    auto-connect hardening --- with a functional evaluation against live
+    evil twin scenarios.
+\end{enumerate}
+
+% ---------------- BACKGROUND ----------------
+\section{Background and Attack Model}
+
+\subsection{Working Process of the Evil Twin Attack}
+
+Understanding the operational procedure of an evil twin attack is
+essential for designing an effective defense. The attack workflow
+(Figure~\ref{fig:evil_twin_methodology}) proceeds in five stages.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=0.9\textwidth]{evil_twin_working_process.png}
+    \caption{Working process of the evil twin attack.}
+    \label{fig:evil_twin_methodology}
+\end{figure}
+
+\subsubsection{Wireless Network Reconnaissance}
+The attacker scans nearby wireless networks using passive monitoring tools
+such as Wireshark, Kismet, or Aircrack-ng, collecting the SSID, BSSID (MAC
+address), encryption type, channel, and signal strength (RSSI) of the
+target network. This information allows the attacker to accurately
+replicate the legitimate access point.
+
+\subsubsection{Rogue Access Point Creation}
+The attacker stands up a fake access point with the same SSID and similar
+security configuration as the legitimate network, typically using a
+laptop, smartphone hotspot, or low-cost device such as a Wi-Fi Pineapple.
+
+\subsubsection{Forced Victim Disconnection}
+To accelerate victim capture, the attacker may transmit forged
+deauthentication frames that disconnect clients from the legitimate access
+point, forcing their devices to search for a replacement network.
+
+\subsubsection{Victim Association with the Evil Twin}
+Client devices automatically reconnect to saved SSIDs. If the rogue access
+point offers a stronger signal --- or the legitimate AP has been suppressed
+by deauthentication --- the victim's device associates with the
+attacker-controlled access point without any user interaction.
+
+\subsubsection{Traffic Interception and Exploitation}
+Once associated, all victim traffic transits the attacker's device,
+enabling man-in-the-middle (MITM) attacks: credential capture, session
+hijacking, DNS redirection, captive-portal phishing, and content
+injection.
+
+\subsection{Threat Model and Assumptions}
+
+We assume an attacker who controls a rogue access point cloning the SSID
+(and possibly the channel and security configuration) of a network the
+victim has previously joined. The attacker may transmit deauthentication
+frames and may offer a stronger signal than the legitimate AP. Following
+Nakhila et al.~\cite{nakhila2018}, we admit \emph{both} backhaul variants:
+the attacker may relay victim traffic through the same ISP gateway as the
+legitimate AP, or through a different uplink such as a cellular modem.
+Critically --- and unlike most prior work --- we \emph{do not} assume the
+attacker is unable to clone the legitimate AP's BSSID; our spatial factor
+is designed precisely to expose an exact-BSSID clone operating from a
+different location. We assume the attacker cannot be physically co-located
+with the legitimate AP (so cannot reproduce its RF neighborhood) and cannot
+tamper with software on the victim endpoint. The defense is user-side only:
+no cooperation from the network infrastructure is required.
+
+% ---------------- RELATED WORK ----------------
+\section{Related Work}
+
+User-side evil twin detection has converged on a small number of
+discriminating factors, each realized in prior work with a significant
+deployment cost that STAPA removes by fusing them on stock primitives.
+
+\textbf{Location / context.} Gonzales et al.~\cite{gonzales2010} introduced
+\emph{context-leashing}: constraining an access point's trust to the
+location at which it was first seen, characterized by the set of other
+access points visible nearby. Their realization, however, depends on an
+SSH-style public-key authentication protocol folded into 802.1X and a
+crowd-sourcing reporting server for historical key data. STAPA adopts the
+context-leashing \emph{insight} but realizes it passively, with no protocol
+change and no server, by scoring the Jaccard similarity of the neighbor
+BSSID set returned by an ordinary OS scan.
+
+\textbf{Timing.} Yang et al.~\cite{yang2012} detect the extra wireless hop
+introduced by a relaying twin through the statistics of inter-packet
+arrival times, distinguishing a one-hop from a two-hop path. The technique
+requires active probing against a cooperating remote server and per-network
+timing statistics. STAPA captures the same ``extra hop'' intuition with a
+single robust statistic --- the median round-trip time to the default
+gateway --- requiring no remote server and no training data.
+
+\textbf{Gateway independence.} Nakhila et al.~\cite{nakhila2018} observe
+that a twin may use either the legitimate gateway or a separate uplink, and
+detect both with two virtual wireless clients implemented over monitor-mode
+capture and LORCON packet injection. STAPA covers the same two cases with
+its path factor (gateway MAC for the same-gateway case; gateway RTT for the
+different-uplink case) using only ARP and ICMP, with no monitor mode or
+custom drivers.
+
+\textbf{Round-trip time and mobility.} Kitisriworapan et
+al.~\cite{kitisriworapan2020} classify rogue access points from RTT and
+modulation/coding-scheme samples gathered while the user walks, using
+k-means with an $F$-measure of $0.9$. Their method needs deliberate user
+mobility and access to MCS data. STAPA uses RTT as one corroborating factor
+within a multi-factor verdict, requiring neither walking nor MCS access.
+
+\textbf{Summary.} Each prior system exploits one factor and stops at
+detection. STAPA's novelty is the \emph{passive fusion} of the spatial and
+path factors --- so that a twin must defeat both simultaneously --- on
+deployable stock-OS primitives, coupled to automated firewall containment
+that none of the cited systems provide.
+
+% ---------------- SYSTEM OVERVIEW ----------------
+\section{System Architecture}
+
+Evil Twin Shield is structured as three layers:
+
+\begin{itemize}
+    \item \textbf{Data layer} --- immutable network observations
+    (\texttt{Network}) parsed from the wireless subsystem, and persistent
+    trusted fingerprints (\texttt{TrustedProfile}) stored per-user.
+    \item \textbf{Core layer} --- the wireless service (scanning,
+    association control), the detection engine (three-plane attestation
+    scoring and badge classification), the context engine (spatial Jaccard
+    scoring), the gateway validator (MAC and RTT path attestation), the
+    fingerprint store, the vendor (OUI) database, the DNS/HTTPS validator,
+    the connection monitor, and the firewall manager.
+    \item \textbf{Presentation layer} --- a real-time dashboard showing
+    all visible access points with their risk classification, a security
+    event log, system-tray notifications, and audible alarms, so the
+    system remains effective while minimized in the background.
+\end{itemize}
+
+Two background monitors run continuously: a \emph{status poller} that
+re-evaluates the active association every four seconds, and a periodic
+\emph{environment scan} every thirty seconds that re-assesses every
+visible access point. All wireless and firewall operations execute off the
+UI thread, and firewall mutations are serialized through a single worker
+to prevent race conditions.
+
+% ---------------- DETECTION ----------------
+\section{Detection Methodology}
+
+The detection subsystem (Figure~\ref{fig:detection_methodology}) fuses
+several independent indicators into a single risk score per access point.
+The indicators are organized along the three planes of \emph{Spatio-Temporal
+Access-Point Attestation} (STAPA): the \emph{identity} plane (BSSID, vendor
+OUI, security suite), the \emph{spatial} plane (RF neighbor context), and
+the \emph{path} plane (gateway MAC and round-trip time). The design
+principle is independence: a successful evil twin must defeat \emph{every}
+plane at once, yet the planes fail under disjoint conditions, so cloning
+one attribute does not help the attacker pass another.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=0.9\textwidth]{detection_techniques.png}
+    \caption{Detection techniques for the evil twin attack.}
+    \label{fig:detection_methodology}
+\end{figure}
+
+\subsection{Trusted Network Fingerprinting}
+When the user designates an access point as trusted, the system records a
+STAPA fingerprint spanning all three planes: SSID, BSSID, authentication
+suite, cipher, radio type, channel, and network type (identity); the set of
+neighbor BSSIDs co-visible at enrollment (spatial); and the default
+gateway's MAC address (resolved via ARP) together with its median
+round-trip time (path). Multi-band and mesh deployments are supported:
+sibling access points broadcasting the same SSID from hardware of the same
+registered vendor may be enrolled together. Fingerprints are the root of
+trust for all subsequent verification, and are persisted per-user so that
+enrollment requires no elevation.
+
+\textbf{Verification-gated enrollment.} Enrollment itself is guarded
+against the trust-on-first-use pitfall: whenever the endpoint associates
+with a BSSID that has no fingerprint, a non-modal notification toast is
+raised (visible even while the application runs in the background) offering
+\emph{Trust} and \emph{Untrust} actions. Choosing \emph{Trust} does not
+enroll immediately --- the system first verifies the candidate: the vendor
+OUI is resolved and compared against any same-SSID access points in range
+(a same-SSID neighbor from \emph{different} hardware is the classic twin
+pair and is never co-enrolled), and a full DNS and HTTPS validation pass is
+executed through the candidate connection. If the network exhibits MITM
+behavior, enrollment is refused and the user is warned.
+
+\subsection{SSID and BSSID Verification with ESS Awareness}
+Every observed access point whose SSID matches a saved profile is checked
+against the fingerprint database. A na\"ive rule --- ``fingerprinted SSID
+from an unknown BSSID equals evil twin'' --- collapses on enterprise
+networks: a university campus legitimately broadcasts one SSID from
+hundreds of access points (an extended service set, ESS), and an 802.11
+client roams between them continuously. The classifier therefore assigns
+one of four badges:
+
+\begin{itemize}
+    \item \textbf{Real One} --- the BSSID matches a trusted fingerprint;
+    \item \textbf{Roaming} --- the BSSID is unknown, but the hardware
+    vendor (OUI) matches the already-trusted access points of this SSID
+    \emph{and} the security suite is not downgraded: a legitimate ESS
+    member (campus or mesh deployment);
+    \item \textbf{Evil Twin} --- the SSID is fingerprinted but the BSSID
+    belongs to different or unregistered hardware, or security has been
+    downgraded;
+    \item \textbf{Unverified} --- the SSID is saved in the operating
+    system but no fingerprint exists yet.
+\end{itemize}
+
+\textbf{Verified roam enrollment.} A \emph{Roaming} access point is not
+trusted blindly: the immediate post-connection validation (DNS, HTTPS, and
+gateway-MAC agreement with the gateways already pinned for this network)
+must pass first, after which the AP is enrolled automatically --- so a
+campus device converges to a fully fingerprinted ESS without per-AP user
+interaction. If the roamed AP sits behind an unknown gateway (possible
+across buildings or VLANs), the user is asked instead; if validation
+fails, the AP is treated as hostile. Mid-session BSSID migration applies
+the same logic: a same-vendor migration is verified rather than blocked,
+while a vendor-mismatched migration triggers immediate quarantine.
+
+\subsection{Weighted Risk Scoring}
+Each anomaly contributes a weight to a cumulative risk score $R$:
+
+\begin{equation}
+\begin{split}
+R = {} & 40\,[\text{vendor-mismatched BSSID}]
+  + 30\,[\text{auth downgrade}]
+  + 25\,[\text{RF location mismatch}] \\
+  & + 10\,[\text{ESS roam candidate}]
+  + 10\,[\text{signal anomaly}]
+  + 10\,[\text{channel change}] \\
+  & + 10\,[\text{cipher change}]
+  + 5\,[\text{other}]
+\end{split}
+\end{equation}
+
+\noindent where $[\,\cdot\,]$ is 1 when the condition holds and 0
+otherwise, and ``other'' covers open authentication, unrecognized vendor
+OUI, and radio-type changes. The \emph{RF location mismatch} term is the
+STAPA spatial factor (Section~\ref{sec:spatial}); the path factor
+(gateway MAC and RTT) is evaluated at connection time rather than as a
+static weight, because it requires an active association. Scores are mapped
+to risk levels with thresholds $R \ge 50$ (HIGH) and $R \ge 20$ (MEDIUM);
+any AP classified \emph{Evil Twin} is promoted to HIGH regardless of its
+raw score.
+
+The weights are calibrated against real deployments. The two dominant
+weights go to the indicators an attacker can least avoid: broadcasting
+from different hardware (vendor-mismatched BSSID, 40) and lacking the
+legitimate network's credentials (security downgrade, 30) --- together
+they exceed the HIGH threshold, while neither alone does. An unknown BSSID
+that \emph{matches} the trusted vendor with security intact contributes
+only 10 (LOW): on an enterprise ESS this fires for every not-yet-enrolled
+campus AP and must not raise alarms. The signal-anomaly weight is
+deliberately weak (10, LOW alone) and is suppressed entirely for ESS roam
+candidates, because standing near a legitimate campus access point
+produces the same $>90\%$ reading as a nearby rogue. Channel and cipher
+deviations (10 each) reach MEDIUM only in combination, since modern
+infrastructure changes channels autonomously (DFS, auto-channel). Thus a
+typical campus roam scores 10 (LOW), a strong-signal open caf\'e hotspot
+15 (LOW), a credential-downgrade twin at least $40+30 = 70$ (HIGH), and a
+same-vendor AP with downgraded security $\ge 85$ (HIGH) --- matching the
+intuition that only genuinely attack-shaped configurations cross the
+containment threshold. An exact-BSSID clone operating at a different
+location scores $25$ from the spatial factor alone and is flagged MEDIUM,
+then escalated by the path factor on connection.
+
+\subsection{STAPA Spatial Factor: RF Context Leashing}
+\label{sec:spatial}
+The spatial plane defends against the case every identity-based check
+misses: a twin that clones not only the SSID but the exact BSSID of the
+legitimate access point. Such a clone is byte-identical at the link layer,
+yet it cannot be in the same place as the original. We characterize a
+location by the \emph{set} of neighbor BSSIDs co-visible with the trusted
+access point at enrollment (after the context-leashing idea
+of~\cite{gonzales2010}), and quantify agreement between the enrolled
+context $C_e$ and the live neighbor set $C_l$ by the Jaccard index
+\begin{equation}
+J(C_e, C_l) = \frac{|C_e \cap C_l|}{|C_e \cup C_l|}.
+\end{equation}
+A fingerprinted SSID observed with $J$ below a threshold $\tau = 0.30$ is in
+a different RF neighborhood --- physically elsewhere --- and incurs the
+location-mismatch weight; a high $J$ instead corroborates a \emph{Real One}
+verdict. The check is applied only when the enrolled context contains at
+least four neighbors, so that sparse or volatile environments do not
+produce spurious mismatches. Unlike~\cite{gonzales2010}, no public-key
+protocol or crowd-sourcing server is involved: $C_l$ is exactly the BSSID
+list the operating system's scan already returns, making the spatial factor
+a zero-cost by-product of the periodic environment scan.
+
+\subsection{Security Downgrade and Consistency Analysis}
+The authentication suite of each observation is compared against the
+expected suite from the fingerprint (or, absent a fingerprint, from the
+saved operating-system profile) on an ordered scale
+$\text{Open} < \text{WEP} < \text{WPA} < \text{WPA2} < \text{WPA3}$.
+Any downgrade is penalized. Cipher, channel, and radio-type deviations
+from the fingerprint contribute smaller weights, as legitimate
+reconfiguration occasionally changes them.
+
+\subsection{Signal and Duplication Anomalies}
+Unusually strong signal strength ($>90\%$) suggests a transmitter
+physically closer than the legitimate router --- a common evil twin
+characteristic, though also the normal reading next to any legitimate
+access point, hence its low weight. The duplication heuristic is
+heterogeneity-aware: hundreds of same-SSID access points are the
+\emph{normal} shape of an enterprise ESS, so duplication alone is silent;
+the warning fires only when same-SSID access points \emph{disagree} on
+hardware vendor or security suite --- the visible signature of a
+co-resident twin rather than of a large deployment.
+
+\subsection{Vendor (OUI) Verification}
+The first three octets of each BSSID are resolved against the IEEE OUI
+registry (fetched from the Wireshark manufacturer database and cached
+locally with a seven-day TTL, with a built-in fallback list of common
+router vendors). A fingerprinted SSID broadcast by hardware from an
+unknown or atypical vendor is penalized, as attack tools frequently use
+randomized or laptop-class MAC addresses.
+
+\subsection{DNS and HTTPS Validation}
+\emph{Immediately} after every association --- including associations made
+outside the application and discovered by the status poller --- the system
+resolves a set of well-known domains through the active network and
+cross-checks the answers against an independent resolver (8.8.8.8).
+Resolutions that disagree with the reference and fall in private,
+link-local, or carrier-grade NAT address space (10/8, 172.16/12,
+192.168/16, 169.254/16, 100.64/10) are flagged as DNS hijacking. In
+parallel, a TLS handshake to a known endpoint is performed: a handshake
+failure or an unexpected certificate issuer indicates active TLS
+interception. The response is badge-aware: MITM evidence on a
+\emph{fingerprinted} network is treated as the strongest possible signal
+(a BSSID-spoofed twin or on-network interception) and triggers automatic
+firewall quarantine, whereas on an unverified network --- where a captive
+portal produces the same surface symptoms --- the system warns the user
+prominently without disabling connectivity.
+
+\subsection{STAPA Path Factor: Gateway and Latency Attestation}
+\label{sec:path}
+The path plane attests the route from the endpoint to the Internet, which
+a relaying twin necessarily alters. It combines two complementary checks,
+covering exactly the two backhaul variants identified
+by~\cite{nakhila2018}.
+
+\textbf{Gateway MAC.} The default gateway's MAC address, pinned at
+enrollment, is re-resolved via ARP on every verified reconnection. Even a
+twin that perfectly clones the SSID, security configuration, and BSSID must
+NAT its victims through its own gateway hardware, so a gateway MAC mismatch
+exposes both BSSID-spoofing twins and ARP-spoofing on otherwise legitimate
+networks. This catches the \emph{different-gateway} attack variant.
+
+\textbf{Gateway RTT.} The median round-trip time to the default gateway,
+measured over several ICMP echoes at enrollment, is re-measured on each
+connection. A twin that forwards victim traffic through a second wireless
+hop or a cellular uplink inserts additional latency on the path to the
+gateway the victim sees; when the live RTT exceeds the baseline by both a
+multiplicative factor ($2.5\times$) and an absolute margin ($60$\,ms) ---
+so ordinary jitter never trips it --- the connection is flagged as relayed.
+This is the lightweight, server-less analogue of the timing analysis
+of~\cite{yang2012} and the RTT classification
+of~\cite{kitisriworapan2020}, and it catches the \emph{same-gateway} relay
+variant where the gateway MAC is unchanged but the path is longer. A path
+anomaly on a fingerprinted network triggers quarantine.
+
+\subsection{Deauthentication Flood Detection}
+The status poller tracks involuntary disconnections. Three or more drops
+within a ninety-second window --- the signature of a deauthentication
+flood used to push victims toward the twin --- raise an audible alert
+advising the user to reconnect only through the verified
+\emph{Connect to Real} path.
+
+% ---------------- PREVENTION ----------------
+\section{Prevention and Automated Containment}
+
+Detection alone leaves the victim exposed while they read the alert. The
+prevention subsystem (Figure~\ref{fig:prevention_methodology}) therefore
+responds autonomously.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=0.9\textwidth]{prevention_technique.png}
+    \caption{Prevention and containment techniques.}
+    \label{fig:prevention_methodology}
+\end{figure}
+
+\subsection{Firewall Quarantine}
+The core containment primitive is a \emph{firewall quarantine}: two named
+block-all rules (inbound and outbound) are injected into the Windows
+host firewall the moment the endpoint is confirmed to be associated with
+an evil twin. Block rules take precedence over allow rules in the Windows
+Filtering Platform, so the quarantine cuts all traffic instantly ---
+including background application traffic that would otherwise leak
+credentials and session tokens through the attacker.
+
+Three design properties make the quarantine production-safe:
+
+\begin{enumerate}
+    \item \textbf{Reversibility.} The quarantine never modifies the global
+    firewall policy; removing the two named rules restores the host's
+    exact prior security posture.
+    \item \textbf{Crash safety.} If the application terminates abnormally
+    while quarantined, the leftover rules are clearly named and are
+    automatically removed at next startup (or manually by an
+    administrator); the system policy itself is never in an inconsistent
+    state.
+    \item \textbf{Threat latching.} The quarantine is latched to the
+    threat: it cannot be lifted while the endpoint remains associated with
+    the rogue AP, and is released only when the endpoint disconnects or a
+    verified \emph{Real One} association is established.
+\end{enumerate}
+
+\subsection{Secure Auto-Connection Control}
+On startup, the system switches all saved Wi-Fi profiles from automatic to
+manual connection mode, removing the reconnection reflex that evil twin
+attacks exploit. The original modes are restored on exit. Connection
+decisions are thereafter made by the framework, which verifies both SSID
+\emph{and} BSSID before approving an association.
+
+\subsection{Verified Connect and Rogue Avoidance}
+Two guarded connection paths are provided. \emph{Safe Connect} refuses
+HIGH-risk targets outright, requires explicit confirmation for MEDIUM
+risk, and verifies the post-association BSSID against the fingerprint
+database --- if the operating system lands on an unknown BSSID, the system
+quarantines, disconnects, and alerts. \emph{Connect to Real} actively
+steers the endpoint to the legitimate AP: because commodity clients attach
+to the strongest transmitter for a given SSID, the system retries the
+association up to five times, disconnecting whenever it lands on a
+non-fingerprinted BSSID, until the trusted access point is reached.
+
+\subsection{Post-Connection Hijack Monitoring}
+A verified association is not assumed to remain safe. A monitor re-reads
+the active BSSID every fifteen seconds; if the connection silently
+migrates to a BSSID outside the trusted set (e.g.\ after a
+deauthentication burst), the system immediately quarantines the firewall,
+disconnects, and notifies the user. The four-second status poller provides
+the same guarantee for associations initiated outside the application.
+
+\subsection{Real-Time User Alerting}
+All detections raise layered alerts: system-tray notifications, an
+on-screen alert popup, a color-coded security log, a threat-state tray
+icon, and an audible siren while the endpoint remains connected to an evil
+twin. The application runs in the background from the system tray so
+protection persists when the window is closed.
+
+\subsection{VPN Recommendation}
+After every verified connection the system recommends VPN usage as
+defense-in-depth, since an encrypted tunnel protects traffic even if every
+link-layer defense fails.
+
+% ---------------- IMPLEMENTATION ----------------
+\section{Implementation}
+
+The framework is implemented in Java (JDK 24) using Swing for the
+presentation layer, in roughly 2{,}900 lines of code organized into
+\texttt{models}, \texttt{core}, and \texttt{ui} packages. Wireless
+telemetry and association control use the Windows WLAN command-line
+interface (\texttt{netsh wlan}); the STAPA spatial factor reuses the same
+scan output, the path factor uses \texttt{arp} and ICMP echo (via
+\texttt{InetAddress.isReachable}) to the default gateway, and firewall
+containment uses named rules via \texttt{netsh advfirewall}. Trusted fingerprints are persisted as
+RFC-4180 CSV in the per-user application-data directory, so no elevation
+is needed for enrollment; firewall control requests elevation via UAC at
+startup and degrades gracefully (detection-only mode) if declined. The
+application is packaged with \texttt{jpackage} as a self-contained
+Windows executable.
+
+% ---------------- EVALUATION ----------------
+\section{Functional Evaluation}
+
+The system was evaluated against live evil twin scenarios constructed
+with a secondary access point cloning the SSID of a fingerprinted
+network. Table~\ref{tab:eval} summarizes the functional test matrix.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{p{0.42\textwidth} p{0.50\textwidth}}
+\toprule
+\textbf{Scenario} & \textbf{Observed behavior} \\
+\midrule
+Evil twin appears while disconnected &
+Flagged \emph{Evil Twin} (HIGH) on next scan; duplicate-SSID warning
+raised; user notified. \\
+\addlinespace
+Endpoint already associated with evil twin at startup &
+Rogue association detected on first poll; firewall quarantined; siren and
+notifications raised. \\
+\addlinespace
+OS auto-joins evil twin (stronger signal) &
+Status poller detects unknown BSSID within one cycle ($\le 4$\,s);
+quarantine engaged before user interaction. \\
+\addlinespace
+\emph{Safe Connect} lands on rogue BSSID &
+Post-association verification fails; quarantine + auto-disconnect;
+user directed to \emph{Connect to Real}. \\
+\addlinespace
+\emph{Connect to Real} with rogue at higher signal &
+Association retried until trusted BSSID reached; verified connection
+established; quarantine lifted. \\
+\addlinespace
+Mid-session hijack (BSSID migration) &
+Hijack monitor detects migration within 15\,s; quarantine +
+auto-disconnect. \\
+\addlinespace
+DNS redirection by rogue gateway &
+Cross-resolver mismatch to private address space flagged as hijack;
+disconnect offered. \\
+\addlinespace
+Trust requested while connected to a twin &
+Enrollment refused: DNS/HTTPS verification fails or rival-vendor
+same-SSID AP detected; user warned. \\
+\addlinespace
+Campus ESS: roam to unenrolled same-vendor AP &
+Classified \emph{Roaming} (LOW); verified via DNS + gateway agreement
+and auto-enrolled; no false quarantine. \\
+\addlinespace
+Rogue AP inside campus ESS (foreign vendor or downgrade) &
+Classified \emph{Evil Twin} (HIGH $\ge 70$) despite hundreds of
+legitimate same-SSID APs in range. \\
+\addlinespace
+\textbf{Exact-BSSID clone at a different location} &
+Identity plane passes, but STAPA spatial factor measures Jaccard $\approx 0$
+against the enrolled context; flagged and escalated --- the case all
+identity-only detectors miss. \\
+\addlinespace
+Gateway MAC differs from pinned value (different-uplink twin) &
+Path factor detects mismatch on reconnection; quarantine engaged. \\
+\addlinespace
+Relayed twin via same gateway (longer path) &
+Path factor detects gateway RTT exceeding baseline by $>2.5\times$ and
+$>60$\,ms; quarantine engaged. \\
+\addlinespace
+Deauthentication flood ($\ge 3$ drops / 90\,s) &
+Flood heuristic fires; audible alert; user steered to
+\emph{Connect to Real}. \\
+\addlinespace
+Application exit / crash while quarantined &
+Named rules removed on exit; leftover rules cleaned at next startup;
+host policy never modified. \\
+\bottomrule
+\end{tabular}
+\caption{Functional evaluation of detection and containment.}
+\label{tab:eval}
+\end{table}
+
+Detection of a rogue association completes within one polling cycle
+(four seconds worst-case, typically under two), and quarantine engages
+immediately afterwards, bounding the traffic-exposure window to a few
+seconds --- compared with unbounded exposure for alert-only systems. The
+false-positive surface is dominated by legitimate infrastructure changes
+(router replacement, firmware changing the channel); these appear as
+MEDIUM-risk warnings rather than containment triggers, and re-enrollment
+of the new fingerprint resolves them in one click.
+
+% ---------------- LIMITATIONS ----------------
+\section{Limitations and Future Work}
+
+The defense relies on the integrity of the enrollment step
+(trust-on-first-use). Verification-gated enrollment substantially narrows
+this window --- a rogue AP must pass vendor consistency, DNS/HTTPS
+validation, and, where available, spatial and path agreement at enrollment
+time --- but a passive twin that forwards traffic faithfully and is
+co-located during enrollment can still be enrolled. The STAPA spatial
+factor assumes the legitimate location is stable enough to yield a
+recognizable neighbor set; in extremely sparse RF environments (fewer than
+four neighbors) the spatial check abstains, falling back to the identity
+and path factors. The path factor's RTT baseline can drift with network
+load, which is why it requires both a large multiplicative and absolute
+margin and is treated as corroborating rather than sole evidence. The ESS
+roaming classification rests on vendor OUI consistency, which a deliberate
+attacker can spoof by cloning a campus-vendor MAC prefix; this is why a
+\emph{Roaming} AP receives traffic only after the DNS, spatial, and path
+checks pass, and why 802.11w/802.1X-aware verification remains the
+principled long-term answer for enterprise SSIDs. The current
+implementation targets Windows endpoints; the architecture (fingerprint
+store, three-plane attestation engine, containment latch) is portable, and
+Linux (\texttt{nmcli}/\texttt{nftables}) and 802.11w (protected management
+frames) integration are planned. Finally, large-scale quantitative
+evaluation across diverse venues, and machine-learned weighting of the
+attestation planes, are natural extensions.
+
+% ---------------- CONCLUSION ----------------
+\section{Conclusion}
+
+Evil Twin Shield closes the gap between \emph{detecting} an evil twin and
+\emph{protecting} the victim. Its core contribution, Spatio-Temporal
+Access-Point Attestation, binds a legitimate access point to three
+independent planes --- hardware identity, RF spatial context, and upstream
+path --- so that an attacker must defeat all three at once, including the
+exact-BSSID clone that identity-only detectors miss. Where prior user-side
+work realizes the spatial or path factor only with infrastructure changes,
+monitor-mode hardware, a remote server, or user effort, STAPA fuses both on
+stock operating-system primitives and couples the verdict to a reversible
+host-firewall quarantine latched to the threat state. The framework thereby
+bounds the victim's exposure to seconds and then automatically restores a
+verified connection --- on commodity hardware, with no infrastructure
+support, and without false-alarming on the enterprise campus networks where
+evil twins are most dangerous. The complete implementation demonstrates
+that meaningful, automated wireless self-defense is practical on today's
+endpoints.
+
+% ---------------- REFERENCES ----------------
+\begin{thebibliography}{9}
+
+\bibitem{song2010}
+Y. Song, C. Yang, and G. Gu,
+``Who is peeping at your passwords at Starbucks? To catch an evil twin
+access point,''
+in \emph{Proc. IEEE/IFIP Int. Conf. on Dependable Systems and Networks
+(DSN)}, 2010, pp. 323--332.
+
+\bibitem{yang2012}
+C. Yang, Y. Song, and G. Gu,
+``Active user-side evil twin access point detection using statistical
+techniques,''
+\emph{IEEE Trans. Information Forensics and Security}, vol. 7, no. 5,
+pp. 1638--1651, 2012.
+
+\bibitem{gonzales2010}
+H. Gonzales, K. Bauer, J. Lindqvist, D. McCoy, and D. Sicker,
+``Practical defenses for evil twin attacks in 802.11,''
+in \emph{Proc. IEEE GLOBECOM}, 2010.
+
+\bibitem{lanze2014}
+F. Lanze, A. Panchenko, I. Ponce-Alcaide, and T. Engel,
+``Undesired relatives: Protection mechanisms against the evil twin attack
+in IEEE 802.11,''
+in \emph{Proc. ACM Q2SWinet}, 2014, pp. 87--94.
+
+\bibitem{mustafa2014}
+H. Mustafa and W. Xu,
+``CETAD: Detecting evil twin access point attacks in wireless hotspots,''
+in \emph{Proc. IEEE Conf. on Communications and Network Security (CNS)},
+2014, pp. 238--246.
+
+\bibitem{nakhila2015}
+O. Nakhila, E. Dondyk, M. F. Amjad, and C. Zou,
+``User-side Wi-Fi evil twin attack detection using SSL/TCP protocols,''
+in \emph{Proc. IEEE Consumer Communications and Networking Conf. (CCNC)},
+2015, pp. 239--244.
+
+\bibitem{nakhila2018}
+O. Nakhila, M. F. Amjad, E. Dondyk, and C. Zou,
+``Gateway independent user-side Wi-Fi evil twin attack detection using
+virtual wireless clients,''
+\emph{Computers \& Security}, vol. 74, pp. 41--54, 2018.
+
+\bibitem{kitisriworapan2020}
+S. Kitisriworapan, A. Jansang, and A. Phonphoem,
+``Client-side rogue access-point detection using a simple walking strategy
+and round-trip time analysis,''
+\emph{EURASIP J. Wireless Communications and Networking}, vol. 2020,
+art. 252, 2020.
+
+\bibitem{ieee80211}
+IEEE Standard for Information Technology,
+``Wireless LAN Medium Access Control (MAC) and Physical Layer (PHY)
+Specifications,'' IEEE Std 802.11-2020.
+
+\bibitem{ieee80211w}
+IEEE Standard for Information Technology,
+``Amendment 4: Protected Management Frames,'' IEEE Std 802.11w-2009.
+
+\bibitem{wfp}
+Microsoft Corporation,
+``Windows Filtering Platform,''
+\url{https://learn.microsoft.com/windows/win32/fwp/}.
+
+\end{thebibliography}
+
+\end{document}
